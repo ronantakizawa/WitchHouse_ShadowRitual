@@ -6,6 +6,18 @@ A fully programmatic **witch house** beat generated entirely in Python using mus
 
 ---
 
+## Research
+
+Before writing any code, YouTube video transcripts were fetched from three witch house production tutorials using the `mcp__youtube-transcript` tool. Key takeaways that directly shaped the arrangement:
+
+| Video | Key Insights Applied |
+|-------|---------------------|
+| [How to Make Witch House](https://www.youtube.com/watch?v=fP1b6a23qXs) | F minor key, 118 BPM, slow trap drum pattern (kick 1+3, snare 2+4), heavy reverb tail, detuned sawtooth pads |
+| [Witch House Beat Tutorial](https://www.youtube.com/watch?v=IBWh0SIaW1k) | 808 bass sidechain to kick, pitched-down hi-hats (−4 semitones), open hat on beat 4.5, snare delay (dotted 8th) as signature texture |
+| [Making a Witch House Track](https://www.youtube.com/watch?v=3xkAqFPvYhA) | Fm→Dbmaj→Ebmaj→Fm chord progression, every-7th-snare pitch variant (Crim3s technique), tape saturation + bitcrush on master, vocal chops pitched down 7–10 semitones |
+
+---
+
 ## Song Structure
 
 | Bars | Section | Description |

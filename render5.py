@@ -30,8 +30,8 @@ SF2      = '/opt/homebrew/Cellar/fluid-synth/2.5.3/share/fluid-synth/sf2/Vintage
 FULL_MID = os.path.join(OUTPUT, 'ShadowRitual_FULL.mid')
 FIXED_MID= os.path.join(OUTPUT, 'ShadowRitual_FIXED.mid')
 VOCAL_AIFF= os.path.join(OUTPUT, 'vocal_raw.aiff')
-OUT_WAV  = os.path.join(OUTPUT, 'ShadowRitual.wav')
-OUT_MP3  = os.path.join(OUTPUT, 'ShadowRitual.mp3')
+OUT_WAV  = os.path.join(OUTPUT, 'ShadowRitual_NoMelody.wav')
+OUT_MP3  = os.path.join(OUTPUT, 'ShadowRitual_NoMelody.mp3')
 
 SR      = 44100
 NYQ     = SR / 2.0
@@ -183,9 +183,12 @@ import("stdfaust.lib");
 freq = hslider("freq[unit:Hz]", 440, 0.001, 20000, 0.001);
 gain = hslider("gain", 1, 0, 1, 0.01);
 gate = button("gate");
-osc = os.square(freq) * 0.55 + os.sawtooth(freq) * 0.45;
-env = en.adsr(0.018, 0.18, 0.72, 0.6, gate);
-process = osc * env * gain * 0.50 : fi.lowpass(2, 3400.0) <: _, _;
+osc  = os.osc(freq) * 0.70
+     + os.osc(freq * 2.0) * 0.20
+     + os.osc(freq * 0.5) * 0.10;
+trem = os.osc(4.2) * 0.07 + 0.93;
+env  = en.adsr(0.10, 0.30, 0.60, 1.4, gate);
+process = osc * trem * env * gain * 0.40 : fi.lowpass(2, 5000.0) <: _, _;
 """
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -433,6 +436,52 @@ bass_stereo = apply_pb(bass_stereo, bass_board)
 print('  ✓  Bass sidechained')
 
 # ═══════════════════════════════════════════════════════════════════════════════
+# STEP 4b — Sub bass (pure sine, one octave below 808 roots)
+# ═══════════════════════════════════════════════════════════════════════════════
+print('\nStep 4b: Sub bass …')
+# F1=43.65 Hz, Db1=34.65 Hz, Eb1=38.89 Hz
+SUB_FREQS = {'F': 43.65, 'Db': 34.65, 'Eb': 38.89}
+SUB_ROOTS = [('F', 17), ('Db', 13), ('Eb', 15), ('F', 17)]
+
+sub_L = np.zeros(NSAMP, dtype=np.float32)
+sub_R = np.zeros(NSAMP, dtype=np.float32)
+
+def place_sub(bar, root_name, vel=0.70):
+    freq = SUB_FREQS[root_name]
+    dur  = BAR + 0.05           # one bar + small overlap
+    n    = int(dur * SR)
+    t    = np.linspace(0, dur, n, endpoint=False)
+    wave = (np.sin(2 * np.pi * freq * t) * vel).astype(np.float32)
+    fade = int(SR * 0.025)      # 25 ms fade in/out to avoid clicks
+    wave[:fade]  *= np.linspace(0, 1, fade)
+    wave[-fade:] *= np.linspace(1, 0, fade)
+    s = int(bar * BAR * SR)
+    e = min(s + n, NSAMP)
+    sub_L[s:e] += wave[:e-s]
+    sub_R[s:e] += wave[:e-s]
+
+for bar in range(12, 28):
+    place_sub(bar, SUB_ROOTS[(bar-12)%4][0])
+for bar in range(28, 44):
+    place_sub(bar, SUB_ROOTS[(bar-28)%4][0])
+for bar in range(52, 68):
+    place_sub(bar, SUB_ROOTS[(bar-52)%4][0])
+for i, bar in enumerate(range(68, 73)):
+    place_sub(bar, SUB_ROOTS[(bar-68)%4][0], vel=max(0.15, 0.65-i*0.13))
+
+# Keep only sub frequencies — simple 2nd-order LPF at 90 Hz (stable)
+b_sub, a_sub = signal.butter(2, 90/NYQ, 'low')
+sub_L = signal.lfilter(b_sub, a_sub, sub_L).astype(np.float32)
+sub_R = signal.lfilter(b_sub, a_sub, sub_R).astype(np.float32)
+# Clip any numerical runaway before sidechain
+sub_L = np.clip(sub_L, -1.0, 1.0)
+sub_R = np.clip(sub_R, -1.0, 1.0)
+sub_L *= sc_gain * 0.5 + 0.5   # lighter sidechain than 808
+sub_R *= sc_gain * 0.5 + 0.5
+sub_stereo = np.stack([sub_L, sub_R], axis=1)
+print(f'  ✓  Sub bass rendered  max={np.abs(sub_stereo).max():.3f}')
+
+# ═══════════════════════════════════════════════════════════════════════════════
 # STEP 5 — Synthesize PADS with dawdreamer FAUST (3-voice detuned saws)
 # ═══════════════════════════════════════════════════════════════════════════════
 print('\nStep 5: Synthesizing PADS with FAUST (detuned saws) …')
@@ -519,42 +568,58 @@ for drop_bar in [12, 28, 52]:
 print(f'  ✓  Storm looped, 3 risers placed')
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# STEP 8 — Vocal chop: pitched-down 'shadow ritual'
+# STEP 8 — Vocal chops: Juicy Jules FX - Uhh + Ugh, pitched down
 # ═══════════════════════════════════════════════════════════════════════════════
-print('\nStep 8: Processing vocal chop …')
+print('\nStep 8: Processing vocal chops (Juicy Jules FX) …')
 vocal_buf = np.zeros((NSAMP, 2), dtype=np.float32)
 
-if os.path.exists(VOCAL_AIFF):
-    vdata, vsr = sf.read(VOCAL_AIFF, dtype='float32', always_2d=True)
-    vocal = vdata.mean(axis=1)
-    # Resample to SR
-    if vsr != SR:
-        g = gcd(SR, vsr)
-        vocal = signal.resample_poly(vocal, SR//g, vsr//g).astype(np.float32)
+UHH_PATH = f'{INST}/☆ FX/FX - Uhh.wav'
+UGH_PATH = f'{INST}/☆ FX/FX - Ugh.wav'
 
-    # Process: pitch down -10 semitones, heavy reverb, distortion, LPF
-    vboard = pb.Pedalboard([
-        pb.PitchShift(semitones=-10),
-        pb.Reverb(room_size=0.90, damping=0.45, wet_level=0.60, dry_level=0.50, width=1.0),
-        pb.Distortion(drive_db=6.0),
-        pb.LowpassFilter(cutoff_frequency_hz=6500),
-        pb.Gain(gain_db=4.0),
+def process_vox(path, semitones, gain_db=3.0):
+    raw = load_sample(path)
+    board = pb.Pedalboard([
+        pb.PitchShift(semitones=semitones),
+        pb.Reverb(room_size=0.88, damping=0.50, wet_level=0.65, dry_level=0.45, width=1.0),
+        pb.Distortion(drive_db=5.0),
+        pb.LowpassFilter(cutoff_frequency_hz=7000),
+        pb.Gain(gain_db=gain_db),
     ])
-    vocal_proc = vboard(vocal[np.newaxis,:], SR)[0].astype(np.float32)
-    vocal_proc *= 0.28 / (np.abs(vocal_proc).max() + 1e-9)
+    proc = board(raw[np.newaxis,:], SR)[0].astype(np.float32)
+    peak = np.abs(proc).max()
+    return (proc / (peak + 1e-9) * 0.32).astype(np.float32)
 
-    # Place at start of each drop (bars 13, 29, 53) — slightly offset for drama
-    for drop_bar, pan in [(13, -0.15), (29, 0.15), (53, 0.0)]:
-        s = int(drop_bar * BAR * SR)
-        e = min(s + len(vocal_proc), NSAMP)
-        ch = vocal_proc[:e-s]
-        pr = (pan + 1.0) / 2.0
-        vocal_buf[s:e, 0] += ch * (1-pr) * 2
-        vocal_buf[s:e, 1] += ch * pr * 2
+def place_vox(snd, bar, beat_offset=0.0, pan=0.0, vol=1.0):
+    s = int((bar * BAR + beat_offset * BEAT) * SR)
+    e = min(s + len(snd), NSAMP)
+    ch = snd[:e-s] * vol
+    pr = (pan + 1.0) / 2.0
+    vocal_buf[s:e, 0] += ch * (1-pr) * 2
+    vocal_buf[s:e, 1] += ch * pr * 2
 
-    print(f'  ✓  Vocal chop placed at bars 13, 29, 53  (len={len(vocal_proc)/SR:.2f}s)')
+if os.path.exists(UHH_PATH) and os.path.exists(UGH_PATH):
+    uhh = process_vox(UHH_PATH, semitones=-8)
+    ugh = process_vox(UGH_PATH, semitones=-7)
+
+    # Drop A: Uhh on bar 13 (hard left), Ugh on bar 15 beat 2 (right)
+    place_vox(uhh, 13, pan=-0.40)
+    place_vox(ugh, 15, beat_offset=1.5, pan=0.35, vol=0.75)
+
+    # Drop B: swap panning, place slightly earlier in bar
+    place_vox(ugh, 29, pan=-0.30)
+    place_vox(uhh, 31, beat_offset=2.0, pan=0.45, vol=0.70)
+
+    # Drop A Return: both together, center
+    place_vox(uhh, 53, pan=-0.20)
+    place_vox(ugh, 53, beat_offset=0.5, pan=0.20, vol=0.80)
+
+    # Breakdown: quiet, reversed Uhh as texture
+    uhh_rev = uhh[::-1].copy()
+    place_vox(uhh_rev, 46, pan=0.0, vol=0.35)
+
+    print(f'  ✓  Uhh+Ugh chops placed (Uhh={len(uhh)/SR:.2f}s  Ugh={len(ugh)/SR:.2f}s)')
 else:
-    print('  ⚠  vocal_raw.aiff not found, skipping')
+    print('  ⚠  Juicy Jules FX samples not found, skipping')
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # STEP 9 — Vinyl crackle texture
@@ -576,13 +641,32 @@ print('  ✓  Crackle generated')
 # ═══════════════════════════════════════════════════════════════════════════════
 print('\nStep 10: Final mix …')
 atmos_stereo = np.stack([atmos_L, atmos_R], axis=1)
-mix = (drum_stereo  * 0.80 +
-       bass_stereo  * 0.75 +
-       pad_buf      * 0.70 +
-       lead_buf     * 0.68 +
-       vocal_buf    * 0.90 +
-       atmos_stereo * 0.90 +
+mix = (drum_stereo   * 0.80 +
+       bass_stereo   * 0.75 +
+       sub_stereo    * 0.90 +
+       pad_buf       * 0.70 +
+       lead_buf      * 0.00 +   # muted — re-record over NoMelody version
+       vocal_buf     * 0.90 +
+       atmos_stereo  * 0.90 +
        crackle_stereo * 0.85)
+
+# ── Breakdown filter automation (bars 44–52) ────────────────────────────────
+# Sweep a LPF from open → 420 Hz as we enter, back out as we exit.
+print('  Applying breakdown filter sweep …')
+BS = int(44 * BAR * SR)
+BE = int(52 * BAR * SR)
+fade_n = min(int(SR * 1.8), (BE - BS) // 3)  # 1.8 s crossfade each side
+
+b_dk, a_dk = signal.butter(4, 420 / NYQ, 'low')
+ml_filt = signal.lfilter(b_dk, a_dk, mix[BS:BE, 0]).astype(np.float32)
+mr_filt = signal.lfilter(b_dk, a_dk, mix[BS:BE, 1]).astype(np.float32)
+
+env = np.ones(BE - BS, dtype=np.float32)
+env[:fade_n]  = np.linspace(0, 1, fade_n)   # sweep in
+env[-fade_n:] = np.linspace(1, 0, fade_n)   # sweep out
+mix[BS:BE, 0] = mix[BS:BE, 0] * (1 - env) + ml_filt * env
+mix[BS:BE, 1] = mix[BS:BE, 1] * (1 - env) + mr_filt * env
+print('  ✓  Breakdown filter sweep applied')
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # STEP 11 — Master chain
