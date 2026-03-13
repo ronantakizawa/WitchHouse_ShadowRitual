@@ -1,0 +1,21 @@
+# Audio outputs — too large for git
+*.wav
+*.mp3
+*.aiff
+*.aif
+
+# Generated MIDI intermediates (rebuilt by render5.py)
+ShadowRitual_FIXED.mid
+ShadowRitual_NODRUM.mid
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+
+# Old render iterations (superseded by render5.py)
+render.py
+render2.py
+render3.py
+render4.py
